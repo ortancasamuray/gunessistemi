@@ -397,6 +397,19 @@ pub struct Options {
     pub coarse: bool,
     /// Kameranın hedefe uzaklığı (sahne birimi)
     pub cam_dist: f64,
+    /// Sarmal görünüm açıksa Güneş'in galaksideki hareketi
+    pub helix: Option<Helix>,
+}
+
+/// Sarmal görünüm ayarları.
+#[derive(Clone, Copy, Debug)]
+pub struct Helix {
+    /// Güneş'in galaksideki hareket yönü (birim vektör)
+    pub dir: V3,
+    /// Sahne birimi/gün
+    pub speed: f64,
+    /// Gösterilen geçmiş (gün)
+    pub span: f64,
 }
 
 pub struct Renderer {
@@ -456,12 +469,26 @@ impl Renderer {
         };
         let target = view.eye + view.fwd * opt.cam_dist;
 
-        if opt.orbits {
+        if let Some(h) = opt.helix {
+            // Uydu izleri yalnız odaktaki gezegenin (ya da uydunun) çevresinde
+            let near = |b: usize| {
+                let p = BODIES[b].parent;
+                p == Some(opt.focus) || b == opt.focus || p.is_some() && p == BODIES[opt.focus].parent
+            };
+            draw_helix(pm, scene, view, opt, fonts, &h, &|i| match objects::obj(i) {
+                Obj::Body(b) if BODIES[b].kind == Kind::Moon => near(b) && sep(i) > 45.0,
+                Obj::Body(_) => sep(i) > 3.0,
+                _ => false,
+            });
+        }
+        if opt.orbits && opt.helix.is_none() {
             self.draw_orbits(pm, scene, view, opt, &|i| match objects::obj(i) {
                 Obj::Body(b) if BODIES[b].kind == Kind::Moon => sep(i) > 45.0,
                 Obj::Exo(..) => sep(i) > 45.0,
                 _ => sep(i) > 3.0,
             });
+        }
+        if opt.orbits {
             draw_distance_rings(pm, scene, view, opt, fonts, &on, &|i| sep(i) > 6.0);
         }
         // Yakından görülen yıldızların ışıması
@@ -573,6 +600,99 @@ impl Renderer {
             let (alpha, width) = if sel { (0.85, 2.2 * ui) } else if secondary { (0.3, 1.1 * ui) } else { (0.42, 1.4 * ui) };
             let segs = project_polyline(view, &pts, true);
             gfx::stroke_polyline(pm, &segs, color, alpha, width.max(1.0));
+        }
+    }
+}
+
+/// Sarmal görünüm: Güneş galakside ilerlerken gezegenlerin (ve yakından
+/// bakılan uyduların) geride bıraktığı sarmal izler. İzin ucu silikleşir.
+fn draw_helix(pm: &mut Pixmap, scene: &Scene, view: &View, opt: &Options, fonts: &mut Fonts, h: &Helix, show: &dyn Fn(usize) -> bool) {
+    let ui = opt.ui;
+    const PARTS: usize = 10;
+    let fade = |pts: &[V3], color: u32, alpha: f32, width: f32, pm: &mut Pixmap| {
+        let n = pts.len();
+        if n < 2 {
+            return;
+        }
+        for k in 0..PARTS {
+            let (a, b) = (k * (n - 1) / PARTS, ((k + 1) * (n - 1) / PARTS + 1).min(n));
+            if b - a < 2 {
+                continue;
+            }
+            let t = k as f32 / PARTS as f32;
+            let segs = project_polyline(view, &pts[a..b], false);
+            gfx::stroke_polyline(pm, &segs, color, alpha * (1.0 - t * 0.85), width);
+        }
+    };
+    // Uzay tozu: galaksiye göre duran noktalar Güneş'in yanından geriye akar,
+    // ilerleme gözle görülür. Güneş çevresinde kenarı 2,4·uzaklık olan bir
+    // küpün içinde, hareket yönünde kayan konumları küp boyunca sarılır.
+    {
+        let sun = scene.bodies[SUN].pos;
+        let side = opt.cam_dist * 2.4;
+        let shift = h.speed * (scene.jd - crate::astro::J2000);
+        let up = if h.dir.z.abs() < 0.9 { V3::Z } else { v3(1.0, 0.0, 0.0) };
+        let e1 = h.dir.cross(up).norm();
+        let e2 = h.dir.cross(e1);
+        let hash = |k: u32, m: u32| {
+            let mut x = k.wrapping_mul(0x9E37_79B9) ^ m.wrapping_mul(0x85EB_CA6B);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x2C1B_3C6D);
+            x ^= x >> 12;
+            (x & 0xFFFF) as f64 / 65_535.0
+        };
+        let r = (1.6 * ui).max(1.0);
+        for k in 0..260u32 {
+            let a = (hash(k, 1) - 0.5) * side;
+            let b = (hash(k, 2) - 0.5) * side;
+            let c = ((hash(k, 3) * side - shift).rem_euclid(side)) - side * 0.5;
+            let p = sun + e1 * a + e2 * b + h.dir * c;
+            let Some((x, y, _)) = view.project(p) else { continue };
+            // Küpün kenarlarında belirip kaybolsun
+            let edge = 1.0 - (c.abs() / (side * 0.5)).powi(4);
+            gfx::fill_circle(pm, x as f32, y as f32, r, 0xc8d4f0, (0.45 * edge) as f32);
+        }
+    }
+    // Güneş'in izi: düz çizgi
+    let sun = scene.bodies[SUN].pos;
+    let tail = sun - h.dir * (h.speed * h.span);
+    fade(&[sun, sun.lerp(tail, 0.5), tail], 0xffd27a, 0.75, (2.4 * ui).max(1.0), pm);
+    for b in 0..BODIES.len() {
+        let kind = BODIES[b].kind;
+        if !matches!(kind, Kind::Planet | Kind::Dwarf | Kind::Moon) || !show(b) {
+            continue;
+        }
+        let max_turns = if kind == Kind::Moon { 40.0 } else { 125.0 };
+        let Some(pts) = scene.helix_trail(b, h.span, h.speed, h.dir, max_turns) else { continue };
+        let sel = opt.selected == Some(b);
+        let (alpha, width) = if sel { (0.95, 2.4 * ui) } else if kind == Kind::Moon { (0.8, 1.5 * ui) } else { (0.7, 1.7 * ui) };
+        fade(&pts, BODIES[b].orbit_color, alpha, width.max(1.0), pm);
+    }
+    // Hareket yönü oku
+    let len = opt.cam_dist * 0.22;
+    let head = sun + h.dir * (len + scene.bodies[SUN].radius);
+    let base = sun + h.dir * scene.bodies[SUN].radius;
+    if let (Some(p0), Some(p1)) = (view.project(base), view.project(head)) {
+        let (dx, dy) = ((p1.0 - p0.0) as f32, (p1.1 - p0.1) as f32);
+        let l = (dx * dx + dy * dy).sqrt();
+        if l > 20.0 * ui {
+            let (ux, uy) = (dx / l, dy / l);
+            let (hx, hy) = (p1.0 as f32, p1.1 as f32);
+            let w = (2.4 * ui).max(1.0);
+            gfx::stroke_polyline(pm, &[vec![(p0.0 as f32, p0.1 as f32), (hx, hy)]], 0xffd27a, 0.9, w);
+            let a = 14.0 * ui;
+            gfx::stroke_polyline(
+                pm,
+                &[vec![(hx - ux * a - uy * a * 0.6, hy - uy * a + ux * a * 0.6), (hx, hy), (hx - ux * a + uy * a * 0.6, hy - uy * a - ux * a * 0.6)]],
+                0xffd27a,
+                0.9,
+                w,
+            );
+            let px = 17.0 * ui;
+            let label = "Kuğu yönüne ≈ 245 km/s";
+            let tw = fonts.measure(label, px, true);
+            let (cx, cy) = (hx + ux * (18.0 * ui + tw * 0.5), hy + uy * (18.0 * ui + px * 0.6) - px * 0.5);
+            fonts.draw_shadow(pm, label, cx, cy, px, 0xffe2b0, 0.9, Align::Center, true);
         }
     }
 }

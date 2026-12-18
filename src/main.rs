@@ -90,6 +90,7 @@ fn draw_frame(pm: &mut Pixmap, fonts: &mut Fonts, renderer: &mut Renderer, asset
         label_bottom: pm.height() as f32 - ui::BAR_H * sim.ui as f32,
         coarse: sim.coarse,
         cam_dist: sim.cam.dist,
+        helix: sim.helix_opt(),
         label_left: ui::LEFT_W * sim.ui as f32,
         label_right: if sim.selected.is_some() {
             pm.width() as f32 - (ui::CARD_W + 2.0 * ui::CARD_MARGIN) * sim.ui as f32
@@ -184,6 +185,7 @@ impl App {
                 "y" | "Y" => return s.act(Action::Orbits),
                 "a" | "A" => return s.act(Action::Labels),
                 "g" | "G" => return s.act(Action::Scale),
+                "s" | "S" => return s.act(Action::Helix),
                 "ş" | "Ş" | "h" | "H" => return s.act(Action::Now),
                 "+" => return s.act(Action::ZoomIn),
                 "-" => return s.act(Action::ZoomOut),
@@ -463,6 +465,24 @@ fn preview(dir: &str) -> Result<(), String> {
     }
     settle(&mut sim, 0.1);
     save(&mut sim, "20-samanyolu-yandan")?;
+    // Sarmal görünüm
+    sim.overview();
+    settle(&mut sim, 3.0);
+    sim.act(Action::Helix);
+    settle(&mut sim, 3.0);
+    save(&mut sim, "21-sarmal")?;
+    sim.select(bodies::EARTH);
+    settle(&mut sim, 3.0);
+    sim.selected = None;
+    sim.zoom(4.0);
+    settle(&mut sim, 1.0);
+    save(&mut sim, "22-sarmal-dunya-ay")?;
+    sim.selected = None;
+    sim.overview();
+    settle(&mut sim, 3.0);
+    sim.act(Action::Scale);
+    settle(&mut sim, 3.0);
+    save(&mut sim, "23-sarmal-gercek-olcek")?;
     Ok(())
 }
 

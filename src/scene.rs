@@ -236,6 +236,94 @@ impl Scene {
     }
 }
 
+// ------------------------------------------------------------ sarmal görünüm
+
+/// Güneş'in Samanyolu merkezine göre hızı (km/s, ekliptik eksenlerinde):
+/// galaksinin dairesel dönüşü 232,8 km/s (l = 90° yönünde) ile Güneş'in
+/// yerel durgun çerçeveye göre kendi hareketinin toplamı (Schönrich, Binney
+/// ve Dehnen 2010: U 11,1 · V 12,24 · W 7,25 km/s). Büyüklüğü ≈ 245 km/s,
+/// yönü Kuğu takımyıldızı, ekliptik düzleminden ≈ 60,6° yukarıda.
+pub fn sun_galactic_velocity() -> V3 {
+    let g = crate::galaxy::frame();
+    let c = g.center.norm();
+    let l90 = g.n.cross(c);
+    c * 11.1 + l90 * (232.8 + 12.24) + g.n * 7.25
+}
+
+/// Görsel ölçekte Güneş'in sarmal görünümdeki hızı (birim/gün): Dünya'nın
+/// bir yılda çizdiği sarmal adımı yörünge yarıçapının 1,5 katı olsun diye
+/// yavaşlatılmıştır. Gerçek ölçekte gerçek hız kullanılır (≈ 52 AB/yıl).
+const HELIX_VIS_PER_DAY: f64 = 15.0 / 365.25;
+
+/// Sarmal görünümde Güneş'in hızı (sahne birimi/gün).
+pub fn helix_speed(blend: f64) -> f64 {
+    let real = sun_galactic_velocity().len() * 86_400.0 / AU_KM * REAL_UNITS_PER_AU;
+    geo_lerp(HELIX_VIS_PER_DAY, real, blend)
+}
+
+/// Gezegen ya da uydunun `jd` anındaki Güneş merkezli sahne konumu
+/// (`Scene::compute` ile aynı eşleme; Dünya için Dünya–Ay ağırlık merkezi).
+fn body_point(i: usize, jd: f64, blend: f64) -> Option<V3> {
+    match BODIES[i].orbit {
+        Orbit::Planet(k) => {
+            let p = PLANET_ELEMENTS[k].position(jd);
+            Some(vis_point(p).lerp(p * REAL_UNITS_PER_AU, blend))
+        }
+        Orbit::EarthMoon | Orbit::Circular { .. } => {
+            let p = BODIES[i].parent?;
+            let base = body_point(p, jd, blend)?;
+            let (off, a_km) = match BODIES[i].orbit {
+                Orbit::Circular { a_km, period, phase, incl } => {
+                    let f = match BODIES[p].spin {
+                        Spin::Iau(r) => r.frame(jd),
+                        _ => Frame::IDENTITY,
+                    };
+                    (circular_orbit(&f, a_km / AU_KM, period, phase, incl, jd), a_km)
+                }
+                _ => {
+                    let m = moon_geocentric(jd);
+                    (m, m.len() * AU_KM)
+                }
+            };
+            Some(base + (off.norm() * vis_moon_dist(i, a_km)).lerp(off * REAL_UNITS_PER_AU, blend))
+        }
+        Orbit::Center => None,
+    }
+}
+
+/// Cismin yörünge dönemi (gün): sarmalı yeterli sıklıkta örneklemek için.
+fn period_days(i: usize) -> Option<f64> {
+    match BODIES[i].orbit {
+        Orbit::Planet(k) => Some(PLANET_ELEMENTS[k].period_days().abs()),
+        Orbit::Circular { period, .. } => Some(period.abs()),
+        Orbit::EarthMoon => Some(27.32),
+        Orbit::Center => None,
+    }
+}
+
+impl Scene {
+    /// Sarmal görünüm: Güneş galakside `dir` yönünde `speed` (birim/gün)
+    /// hızla ilerlerken cismin son `span` günde çizdiği iz; ilk nokta
+    /// şimdiki konum. Bir tur 48 noktayla örneklenir; iz `max_turns`
+    /// turdan sıksa (sarmal birbirine karışır) `None`.
+    pub fn helix_trail(&self, i: usize, span: f64, speed: f64, dir: V3, max_turns: f64) -> Option<Vec<V3>> {
+        let turns = span / period_days(i)?;
+        if turns > max_turns {
+            return None;
+        }
+        let n = (turns * 48.0).ceil().max(32.0);
+        let n = n as usize;
+        Some(
+            (0..=n)
+                .filter_map(|k| {
+                    let back = span * k as f64 / n as f64;
+                    body_point(i, self.jd - back, self.blend).map(|p| p - dir * (speed * back))
+                })
+                .collect(),
+        )
+    }
+}
+
 /// Yıldızın görsel ölçekteki yarıçapı (Güneş 2,2 birim ile aynı ölçü).
 pub fn star_vis_radius(r_sun: f64) -> f64 {
     2.2 * r_sun.sqrt()

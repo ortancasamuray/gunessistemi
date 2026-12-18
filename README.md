@@ -38,6 +38,15 @@ gezegenleri, en sonunda da Samanyolu galaksisi dışarıdan görülür.
 - **Samanyolu:** Çubuklu sarmal galaksimiz, kollarının adları ve Güneş'in
   yeriyle (yaklaşık 26.000 ışık yılı). Yapı bilinen ölçülere göre çizilmiş
   bir temsildir.
+- **Sarmal görünüm:** "Sarmal" düğmesi, Güneş Samanyolu'nda ilerlerken
+  gezegenlerin (yakından bakınca uyduların da) uzayda çizdiği sarmal izleri
+  gösterir. Güneş'in hızı gerçek değerlerdir: galaksinin dönüşü 232,8 km/s ile
+  Güneş'in kendi hareketinin (Schönrich, Binney ve Dehnen 2010) toplamı
+  ≈ 245 km/s, yönü Kuğu takımyıldızı. Görsel ölçekte sarmal görünsün diye hız
+  yavaşlatılır; "Gerçek ölçek" açıkken gerçek oran (≈ 52 AB/yıl) kullanılır.
+  Hareket yönü yörünge düzlemine ≈ 60° eğik olduğundan gezegenler Güneş'in
+  arkasından sürüklenmez; internetteki "girdap" (vortex) canlandırmalarının
+  aksine Güneş'in çevresinde dolanmayı sürdürür.
 - **Bilgi kartları:** Her gök cismi için Türkçe bilgiler, çap, kütle, yıl ve gün
   uzunluğu, sıcaklık ve o anki uzaklıklar. Uydulara ve ana gezegene tek
   dokunuşla geçilir.
@@ -68,7 +77,7 @@ gezegenleri, en sonunda da Samanyolu galaksisi dışarıdan görülür.
 | Yavaşlat / hızlandır | ◀◀ ▶▶ düğmeleri | `←` `→` |
 | Şimdiki zaman | Şimdi | `Ş` / `H` |
 | Genel görünüm | Genel görünüm | Home |
-| Yörüngeler / adlar / gerçek ölçek | Alt çubuktaki seçenekler | `Y` `A` `G` |
+| Yörüngeler / adlar / gerçek ölçek / sarmal | Alt çubuktaki seçenekler | `Y` `A` `G` `S` |
 | Tam ekran | — | F11 |
 | Kartı kapat / çık | × / Çıkış | Esc |
 

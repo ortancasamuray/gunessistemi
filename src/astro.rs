@@ -130,7 +130,6 @@ impl Elements {
     }
 
     /// Yörünge dönemi (gün).
-    #[cfg(test)]
     pub fn period_days(&self) -> f64 {
         360.0 / self.rate[3] * 36_525.0
     }

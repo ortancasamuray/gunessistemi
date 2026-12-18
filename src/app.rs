@@ -77,6 +77,8 @@ pub struct Sim {
     pub selected: Option<usize>,
     fly: Option<Fly>,
     pub show_orbits: bool,
+    /// Sarmal görünüm: Güneş'in galaksideki hareketiyle gezegenlerin izleri
+    pub helix: bool,
     pub show_labels: bool,
     pub quit: bool,
     pub scene: Scene,
@@ -118,6 +120,7 @@ impl Sim {
             selected: None,
             fly: None,
             show_orbits: true,
+            helix: false,
             show_labels: true,
             quit: false,
             scene,
@@ -349,6 +352,16 @@ impl Sim {
         best.map(|(_, v)| v)
     }
 
+    /// Sarmal görünüm ayarları: iz, kamera uzaklığının 0,3 katı uzunlukta (ekranın alt yarısına sığar).
+    pub fn helix_opt(&self) -> Option<crate::render::Helix> {
+        if !self.helix {
+            return None;
+        }
+        let speed = crate::scene::helix_speed(self.blend());
+        let span = (self.cam.dist * 0.3 / speed).clamp(1.0, 400.0 * 365.25);
+        Some(crate::render::Helix { dir: crate::scene::sun_galactic_velocity().norm(), speed, span })
+    }
+
     pub fn fly_to(&mut self, i: usize, dist: Option<f64>) {
         let to = dist.unwrap_or_else(|| self.view_dist(i));
         let moon_view = match (dist, objects::obj(i)) {
@@ -439,6 +452,31 @@ impl Sim {
                 self.playing = true;
             }
             Action::Orbits => self.show_orbits = !self.show_orbits,
+            Action::Helix => {
+                self.helix = !self.helix;
+                // Sarmal hareketli görünsün: iz yaklaşık 6 saniyede bir kez akacak hızda oynat
+                if self.helix {
+                    if let Some(h) = self.helix_opt() {
+                        let want = h.span / 6.0;
+                        self.speed = (REALTIME + 1..SPEEDS.len())
+                            .min_by(|&a, &b| (SPEEDS[a].0 / want).ln().abs().total_cmp(&(SPEEDS[b].0 / want).ln().abs()))
+                            .unwrap_or(REALTIME + 2);
+                        self.playing = true;
+                    }
+                }
+                // Genel görünümde harekete yandan bak: sarmal ekranda yukarı doğru uzansın
+                if self.helix && self.selected.is_none() && self.focus == SUN {
+                    let dir = crate::scene::sun_galactic_velocity().norm();
+                    let pitch: f64 = 0.2;
+                    let rho = dir.x.hypot(dir.y);
+                    let yaw = dir.y.atan2(dir.x) + (-pitch.tan() * dir.z / rho).clamp(-1.0, 1.0).acos();
+                    let d = self.cam.dist;
+                    self.fly_to(SUN, Some(d));
+                    if let Some(f) = &mut self.fly {
+                        f.to_angles = Some((yaw, pitch));
+                    }
+                }
+            }
             Action::Labels => self.show_labels = !self.show_labels,
             Action::Scale => self.real_scale = !self.real_scale,
             Action::Overview => self.overview(),

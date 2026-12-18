@@ -27,6 +27,7 @@ pub enum Action {
     Faster,
     Now,
     Orbits,
+    Helix,
     Labels,
     Scale,
     Overview,
@@ -159,6 +160,7 @@ pub fn draw(pm: &mut Pixmap, fonts: &mut Fonts, sim: &Sim, loading: Option<(usiz
         ("Yörüngeler", Action::Orbits, sim.show_orbits),
         ("Adlar", Action::Labels, sim.show_labels),
         ("Gerçek ölçek", Action::Scale, sim.real_scale),
+        ("Sarmal", Action::Helix, sim.helix),
     ] {
         let tw = ui.fonts.measure(label, 21.0 * s, true) + 70.0 * s;
         ui.button(x, y2, tw, bh2, action, on);
@@ -176,7 +178,7 @@ pub fn draw(pm: &mut Pixmap, fonts: &mut Fonts, sim: &Sim, loading: Option<(usiz
     let ctl = 74.0 * s;
     let date_w = 380.0 * s;
     let group = ctl * 3.0 + 16.0 * s + 18.0 * s + date_w;
-    let mut x = (w - group) / 2.0;
+    let mut x = ((w - group) / 2.0).max(x + 14.0 * s);
     for (k, action) in [Action::Slower, Action::PlayPause, Action::Faster].into_iter().enumerate() {
         ui.button(x, y2, ctl, bh2, action, k == 1 && !sim.playing);
         let (cx, cy) = (x + ctl / 2.0, y2 + bh2 / 2.0);
@@ -272,6 +274,24 @@ pub fn draw(pm: &mut Pixmap, fonts: &mut Fonts, sim: &Sim, loading: Option<(usiz
             t.push_str(" · gezegenler bu ölçekte nokta kadar küçüktür");
         }
         ui.text(&t, margin, 58.0 * s, 18.0, DIM, Align::Left, false);
+    }
+    if sim.helix && scope == 0 {
+        let y = if loading.is_some() || sim.real_scale { 84.0 } else { 58.0 };
+        let t = if sim.real_scale {
+            "Sarmal görünüm: Güneş galakside ≈ 245 km/s (≈ 52 AB/yıl) hızla Kuğu yönünde ilerler; gezegenler onunla birlikte sarmal çizer"
+        } else {
+            "Sarmal görünüm: Güneş galakside ≈ 245 km/s hızla Kuğu yönünde ilerler (görsel ölçekte yavaşlatıldı)"
+        };
+        ui.text(t, margin, y * s, 18.0, 0xffe2b0, Align::Left, false);
+        ui.text(
+            "Hareket yönü yörünge düzlemine ≈ 60° eğiktir: gezegenler Güneş'in arkasından sürüklenmez, onun çevresinde dolanmayı sürdürür",
+            margin,
+            (y + 26.0) * s,
+            18.0,
+            DIM,
+            Align::Left,
+            false,
+        );
     }
     let hint_t = sim.started.elapsed().as_secs_f32();
     if hint_t < 12.0 && sim.selected.is_none() {
