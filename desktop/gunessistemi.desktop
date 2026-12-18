@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Güneş Sistemi
+Name[en]=Solar System
+GenericName=Etkileşimli Güneş Sistemi
+Comment=Gezegenleri, uyduları ve yörüngeleri üç boyutlu keşfedin
+Comment[en]=Explore the planets, moons and orbits in 3D
+Exec=gunessistemi
+Icon=gunessistemi
+Terminal=false
+Categories=Education;Science;Astronomy;
+Keywords=güneş;gezegen;uydu;ay;yörünge;astronomi;uzay;solar;planet;
+StartupNotify=true

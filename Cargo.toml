@@ -29,15 +29,6 @@ panic = "abort"
 [profile.dev]
 opt-level = 2
 
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "abort"
-
-[profile.dev]
-opt-level = 2
-
 [package.metadata.deb]
 revision = "3"
 maintainer = "Bacak Desktop Project <bilgi@anadolupanteri.org.tr>"
