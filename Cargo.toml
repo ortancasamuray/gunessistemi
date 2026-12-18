@@ -30,12 +30,12 @@ panic = "abort"
 opt-level = 2
 
 [package.metadata.deb]
-revision = "3"
+revision = "6"
 maintainer = "Bacak Desktop Project <bilgi@anadolupanteri.org.tr>"
 copyright  = "2026, Bacak Desktop Project"
 section    = "education"
 priority   = "optional"
-extended-description = "BacakOS için etkileşimli 3B Güneş Sistemi modeli. Güneş, sekiz gezegen, Plüton ve başlıca uydular gerçek yörünge öğeleriyle seçilen tarihteki konumlarında gösterilir; zaman ileri ya da geri, istenen hızda akıtılabilir. Parmakla döndürme, iki parmakla yakınlaştırma, gök cismine dokununca ona uçma ve Türkçe bilgi kartı; görsel ve gerçek ölçek arasında geçiş. Uzaklaşınca Güneş'e yakın bilinen yıldızlar ve gezegenleri (ötegezegenler), daha da uzaklaşınca Samanyolu galaksisi dışarıdan görülür. Gezegen ve uydu yüzeyleri, gökyüzü ve galaksi NASA görüntülerinden (Blue Marble, LRO, MESSENGER, Viking, Cassini, Galileo, Voyager, New Horizons, Deep Star Maps); yıldızlar Yale Parlak Yıldız Kataloğu'ndan."
+extended-description = "BacakOS için etkileşimli 3B Güneş Sistemi modeli. Güneş, sekiz gezegen, Plüton ve başlıca uydular gerçek yörünge öğeleriyle seçilen tarihteki konumlarında gösterilir; zaman ileri ya da geri, istenen hızda akıtılabilir. Parmakla döndürme, iki parmakla yakınlaştırma, gök cismine dokununca ona uçma ve Türkçe bilgi kartı; görsel ve gerçek ölçek arasında geçiş; Güneş galakside ilerlerken gezegenlerin çizdiği sarmal izleri gösteren sarmal görünüm. Uzaklaşınca Güneş'e yakın bilinen yıldızlar ve gezegenleri (ötegezegenler), daha da uzaklaşınca Samanyolu galaksisi dışarıdan görülür. Gezegen ve uydu yüzeyleri, gökyüzü ve galaksi NASA görüntülerinden (Blue Marble, LRO, MESSENGER, Viking, Cassini, Galileo, Voyager, New Horizons, Deep Star Maps); yıldızlar Yale Parlak Yıldız Kataloğu'ndan."
 depends    = "$auto, libwayland-client0, libxkbcommon0, fonts-dejavu-core"
 assets = [
     ["target/release/gunessistemi", "usr/bin/", "755"],
