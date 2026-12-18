@@ -1,0 +1,55 @@
+[package]
+name = "gunessistemi"
+version = "0.1.0"
+edition = "2021"
+description = "Güneş Sistemi: dokunmatik tahtalar için etkileşimli 3B Güneş Sistemi modeli"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ortancasamuray/gunessistemi"
+readme = "README.md"
+
+[[bin]]
+name = "gunessistemi"
+path = "src/main.rs"
+
+[dependencies]
+winit = "0.30"
+softbuffer = "0.4"
+tiny-skia = "0.11"
+fontdue = "0.9"
+rayon = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 2
+
+[package.metadata.deb]
+revision = "3"
+maintainer = "Bacak Desktop Project <bilgi@anadolupanteri.org.tr>"
+copyright  = "2026, Bacak Desktop Project"
+section    = "education"
+priority   = "optional"
+extended-description = "BacakOS için etkileşimli 3B Güneş Sistemi modeli. Güneş, sekiz gezegen, Plüton ve başlıca uydular gerçek yörünge öğeleriyle seçilen tarihteki konumlarında gösterilir; zaman ileri ya da geri, istenen hızda akıtılabilir. Parmakla döndürme, iki parmakla yakınlaştırma, gök cismine dokununca ona uçma ve Türkçe bilgi kartı; görsel ve gerçek ölçek arasında geçiş. Uzaklaşınca Güneş'e yakın bilinen yıldızlar ve gezegenleri (ötegezegenler), daha da uzaklaşınca Samanyolu galaksisi dışarıdan görülür. Gezegen ve uydu yüzeyleri, gökyüzü ve galaksi NASA görüntülerinden (Blue Marble, LRO, MESSENGER, Viking, Cassini, Galileo, Voyager, New Horizons, Deep Star Maps); yıldızlar Yale Parlak Yıldız Kataloğu'ndan."
+depends    = "$auto, libwayland-client0, libxkbcommon0, fonts-dejavu-core"
+assets = [
+    ["target/release/gunessistemi", "usr/bin/", "755"],
+    ["desktop/gunessistemi.desktop", "usr/share/applications/", "644"],
+    ["icons/hicolor/scalable/apps/gunessistemi.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/dokular/*.jpg", "usr/share/gunessistemi/dokular/", "644"],
+    ["assets/dokular/KAYNAKLAR.md", "usr/share/gunessistemi/dokular/", "644"],
+]
