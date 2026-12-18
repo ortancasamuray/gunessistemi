@@ -8,7 +8,7 @@ use crate::astro::{jd_from_unix, J2000};
 use crate::bodies::{Kind, BODIES, SATURN, SUN};
 use crate::objects::{self, Obj};
 use crate::stars::LY;
-use crate::math::{smoothstep, V3};
+use crate::math::{v3, smoothstep, V3};
 use crate::render::OnScreen;
 use crate::scene::{Camera, Scene};
 use crate::ui::{Action, Button};
@@ -292,8 +292,70 @@ impl Sim {
         }
     }
 
+    /// Uydusu olan gezegene yaklaşırken ana uydunun da ekranda (gezegenin
+    /// arkasında ya da bilgi kartının altında kalmadan) görüneceği bakış:
+    /// (uzaklık, yatay açı, yükseklik açısı). Uygun bakış yoksa `None`.
+    fn view_with_moon(&self, b: usize, base: f64) -> Option<(f64, f64, f64)> {
+        let d = &BODIES[b];
+        if !matches!(d.kind, Kind::Planet | Kind::Dwarf) {
+            return None;
+        }
+        let m = *crate::bodies::moons_of(b).first()?;
+        let p = self.scene.bodies[b].pos;
+        let mp = self.scene.bodies[m].pos;
+        let (r, rm) = (self.radius_of(b), self.radius_of(m));
+        // Uydu çok uzaktaysa gezegen ekranda nokta kadar kalır: zorlamayalım
+        if (mp - p).len() > r * 12.0 {
+            return None;
+        }
+        let sun = (self.scene.bodies[SUN].pos - p).norm();
+        let half_h = (self.cam.fov * 0.5).tan();
+        // Ekranın bilgi kartı ve sol düğmeler dışında kalan bölgesi (16:9 için)
+        let (x_min, x_max, y_max) = (-0.55 * half_h / 0.466, 0.12 * half_h / 0.466, 0.7 * half_h);
+        let mut best: Option<(f64, (f64, f64, f64))> = None;
+        for k in [1.0, 1.3, 1.7, 2.2] {
+            let dist = base * k;
+            for pitch in [0.12, 0.25, 0.4] {
+                for step in 0..72 {
+                    let yaw = step as f64 / 72.0 * std::f64::consts::TAU;
+                    let (sp, cp) = f64::sin_cos(pitch);
+                    let (sy, cy) = f64::sin_cos(yaw);
+                    let dir = v3(cp * cy, cp * sy, sp);
+                    let eye = p + dir * dist;
+                    let fwd = -dir;
+                    let right = fwd.cross(V3::Z).norm();
+                    let up = right.cross(fwd);
+                    let rel = mp - eye;
+                    let z = rel.dot(fwd);
+                    if z <= rm * 2.0 {
+                        continue;
+                    }
+                    let (tx, ty) = (rel.dot(right) / z, rel.dot(up) / z);
+                    if tx < x_min || tx > x_max || ty.abs() > y_max {
+                        continue;
+                    }
+                    if tx.hypot(ty) < (r / dist + rm / z) * 1.3 {
+                        continue;
+                    }
+                    // Aydınlık yüz biraz yandan görünsün; yakın bakış yeğlenir
+                    let light = dir.dot(sun).clamp(-1.0, 1.0).acos();
+                    let score = -(light - SIDE_ANGLE).abs() - (k - 1.0) * 0.6;
+                    if best.is_none_or(|(s, _)| score > s) {
+                        best = Some((score, (dist, yaw, pitch)));
+                    }
+                }
+            }
+        }
+        best.map(|(_, v)| v)
+    }
+
     pub fn fly_to(&mut self, i: usize, dist: Option<f64>) {
         let to = dist.unwrap_or_else(|| self.view_dist(i));
+        let moon_view = match (dist, objects::obj(i)) {
+            (None, Obj::Body(b)) => self.view_with_moon(b, to),
+            _ => None,
+        };
+        let to = moon_view.map_or(to, |v| v.0);
         // Gezegen ve uydularda aydınlık yüzü (biraz yandan, evre görünsün diye) göster
         let light = match objects::obj(i) {
             Obj::Body(b) if b != SUN => Some(SUN),
@@ -301,7 +363,7 @@ impl Sim {
             _ => None,
         };
         let galaxy_view = (i == objects::galaxy()).then(|| galaxy_angles());
-        let to_angles = galaxy_view.or_else(|| light.map(|l| {
+        let to_angles = galaxy_view.or(moon_view.map(|v| (v.1, v.2))).or_else(|| light.map(|l| {
             let s = self.scene.bodies[l].pos - self.scene.bodies[i].pos;
             let want = s.y.atan2(s.x) + SIDE_ANGLE;
             let mut d = (want - self.cam.yaw).rem_euclid(std::f64::consts::TAU);
