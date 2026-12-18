@@ -47,6 +47,13 @@ gezegenleri, en sonunda da Samanyolu galaksisi dışarıdan görülür.
   Hareket yönü yörünge düzlemine ≈ 60° eğik olduğundan gezegenler Güneş'in
   arkasından sürüklenmez; internetteki "girdap" (vortex) canlandırmalarının
   aksine Güneş'in çevresinde dolanmayı sürdürür.
+- **İç yapı:** Güneş'in, gezegenlerin, Ay'ın ve Plüton'un bilgi kartındaki
+  "İç yapı" düğmesi (`I`) cismin kameraya bakan bir dilimini keser: çekirdek,
+  manto, kabuk (gaz devlerinde metalik hidrojen, buz devlerinde buzlu manto;
+  Güneş'te ışınım ve taşınım bölgeleri) renkli katmanlar ve adlarıyla görünür.
+  Kartta her katmanın derinliği ve kısa açıklaması yazar. Değerler NASA,
+  InSight, Juno, Cassini, GRAIL ve New Horizons sonuçlarına dayanır; çok ince
+  katmanlar (örneğin Dünya'nın kabuğu) görünsün diye kalınlaştırılır.
 - **Bilgi kartları:** Her gök cismi için Türkçe bilgiler, çap, kütle, yıl ve gün
   uzunluğu, sıcaklık ve o anki uzaklıklar. Uydulara ve ana gezegene tek
   dokunuşla geçilir.
@@ -78,6 +85,7 @@ gezegenleri, en sonunda da Samanyolu galaksisi dışarıdan görülür.
 | Şimdiki zaman | Şimdi | `Ş` / `H` |
 | Genel görünüm | Genel görünüm | Home |
 | Yörüngeler / adlar / gerçek ölçek / sarmal | Alt çubuktaki seçenekler | `Y` `A` `G` `S` |
+| İç yapı (katmanlar) | Bilgi kartındaki "İç yapı" | `I` |
 | Tam ekran | — | F11 |
 | Kartı kapat / çık | × / Çıkış | Esc |
 

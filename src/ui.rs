@@ -28,6 +28,8 @@ pub enum Action {
     Now,
     Orbits,
     Helix,
+    /// Bilgi kartında iç yapı (katmanlar) görünümü
+    Structure,
     Labels,
     Scale,
     Overview,
@@ -320,23 +322,53 @@ fn info_card(ui: &mut Ui, sim: &Sim, i: usize, w: f32, by: f32) {
     let pad = 26.0 * s;
     let inner = pw - 2.0 * pad;
     let mut y = py + pad;
-    // Başlık ve kapatma (uzun adlar küçülür)
-    let cs = 56.0 * s;
+    // Başlık (uzun adlar küçülür)
     gfx::fill_circle(ui.pm, px + pad + 16.0 * s, y + 24.0 * s, 16.0 * s, info.color, 1.0);
-    let title_w = pw - pad - 44.0 * s - cs - 24.0 * s;
+    let title_w = inner - 44.0 * s;
     let mut tpx = 44.0;
     while tpx > 26.0 && ui.fonts.measure(&info.name, tpx * s, true) > title_w {
         tpx -= 2.0;
     }
     ui.text(&info.name, px + pad + 44.0 * s, y + (44.0 - tpx) * 0.5 * s, tpx, TEXT, Align::Left, true);
-    let (cx, cy) = (px + pw - cs - 14.0 * s, py + 14.0 * s);
-    ui.button(cx, cy, cs, cs, Action::CloseInfo, false);
-    close_mark(ui.pm, cx + cs / 2.0, cy + cs / 2.0, 13.0 * s, 3.0 * s);
     y += 58.0 * s;
     ui.text(&info.kind, px + pad, y, 22.0, DIM, Align::Left, false);
+    let structure = match objects::obj(i) {
+        objects::Obj::Body(b) => crate::structure::of(b),
+        _ => None,
+    };
+    let showing = structure.is_some() && sim.cutaway() == Some(i);
+    // Düğmeler kartın altında: akıllı tahtada üst kenara herkesin eli yetişmez.
+    let act_h = 64.0 * s;
+    let act_y = py + ph - pad - act_h;
+    {
+        let label = "Kapat";
+        let cw = ui.fonts.measure(label, 21.0 * s, true) + 84.0 * s;
+        let cx = px + pw - pad - cw;
+        ui.button(cx, act_y, cw, act_h, Action::CloseInfo, false);
+        close_mark(ui.pm, cx + 30.0 * s, act_y + act_h / 2.0, 11.0 * s, 3.0 * s);
+        ui.text(label, cx + 56.0 * s, act_y + (act_h - 21.0 * s) / 2.0, 21.0, TEXT, Align::Left, true);
+        // İç yapı düğmesi (katman bilgisi olan cisimlerde)
+        if structure.is_some() {
+            let label = "İç yapı";
+            let bw = (cx - 12.0 * s - (px + pad)).min(ui.fonts.measure(label, 21.0 * s, true) + 120.0 * s);
+            let bx = px + pad;
+            ui.button(bx, act_y, bw, act_h, Action::Structure, showing);
+            let (kx, ky, ks) = (bx + 20.0 * s, act_y + act_h / 2.0 - 11.0 * s, 22.0 * s);
+            gfx::stroke_rrect(ui.pm, kx, ky, ks, ks, 5.0 * s, TEXT, 0.9, 2.0 * s);
+            if showing {
+                check_mark(ui.pm, kx, ky, ks, s);
+            }
+            ui.text(label, bx + 56.0 * s, act_y + (act_h - 21.0 * s) / 2.0, 21.0, TEXT, Align::Left, true);
+        }
+    }
+    let card_bottom = act_y - 14.0 * s;
     y += 40.0 * s;
     gfx::fill_rect(ui.pm, px + pad, y, inner, 1.5 * s, 0x3a4a70, 0.9);
     y += 14.0 * s;
+    if let (true, Some(st)) = (showing, structure) {
+        structure_list(ui, st, px + pad, y, inner, card_bottom);
+        return;
+    }
 
     // Bilgiler: sol sütun etiket, sağ sütun değer (kaydırmalı)
     let label_w = 215.0 * s;
@@ -375,7 +407,7 @@ fn info_card(ui: &mut Ui, sim: &Sim, i: usize, w: f32, by: f32) {
     }
     let rows = chips.last().map_or(0, |c| c.2 + 1);
     let chips_h = if rows > 0 { 46.0 * s + rows as f32 * 62.0 * s } else { 0.0 };
-    let bottom = py + ph - pad - chips_h - 12.0 * s;
+    let bottom = card_bottom - chips_h - 12.0 * s;
     let lines = ui.fonts.wrap(&info.about, 20.0 * s, inner, false);
     let fit = (0..lines.len()).take_while(|&k| y + k as f32 * 27.0 * s + 26.0 * s <= bottom).count();
     for (k, line) in lines.iter().take(fit).enumerate() {
@@ -385,7 +417,7 @@ fn info_card(ui: &mut Ui, sim: &Sim, i: usize, w: f32, by: f32) {
         y += 27.0 * s;
     }
     if chips_h > 0.0 {
-        let top = py + ph - pad - chips_h;
+        let top = card_bottom - chips_h;
         ui.text(info.chips_title, px + pad, top + 4.0 * s, 18.0, DIM, Align::Left, false);
         for (m, cx, row, tw) in chips {
             let cy = top + 46.0 * s + row as f32 * 62.0 * s;
@@ -393,6 +425,47 @@ fn info_card(ui: &mut Ui, sim: &Sim, i: usize, w: f32, by: f32) {
             gfx::fill_circle(ui.pm, cx + 20.0 * s, cy + 26.0 * s, 8.0 * s, objects::color(m), 1.0);
             ui.text(objects::name(m), cx + 36.0 * s, cy + 15.0 * s, 20.0, TEXT, Align::Left, true);
         }
+    }
+}
+
+/// İç yapı katmanları: renk, ad, derinlik ve kısa açıklama (dıştan içe).
+fn structure_list(ui: &mut Ui, st: &crate::structure::Structure, x: f32, mut y: f32, inner: f32, bottom: f32) {
+    let s = ui.s;
+    ui.text("İç yapı (dıştan içe)", x, y, 18.0, DIM, Align::Left, false);
+    y += 32.0 * s;
+    for l in st.layers.iter().rev() {
+        let lines = ui.fonts.wrap(l.about, 18.0 * s, inner - 30.0 * s, false);
+        let need = 28.0 * s + lines.len() as f32 * 23.0 * s;
+        if y + need > bottom {
+            break;
+        }
+        gfx::fill_circle(ui.pm, x + 10.0 * s, y + 11.0 * s, 9.0 * s, l.color, 1.0);
+        gfx::stroke_circle(ui.pm, x + 10.0 * s, y + 11.0 * s, 9.0 * s, 0xffffff, 0.5, 1.2 * s);
+        ui.text(l.name, x + 30.0 * s, y, 20.0, TEXT, Align::Left, true);
+        let dw = ui.fonts.measure(l.depth, 17.0 * s, false);
+        let nw = ui.fonts.measure(l.name, 20.0 * s, true);
+        if nw + dw + 50.0 * s < inner {
+            ui.text(l.depth, x + inner - dw, y + 2.0 * s, 17.0, DIM, Align::Left, false);
+        }
+        y += 28.0 * s;
+        for line in &lines {
+            ui.text(line, x + 30.0 * s, y, 18.0, 0xd8e0ee, Align::Left, false);
+            y += 23.0 * s;
+        }
+        y += 10.0 * s;
+    }
+    let mut note = st.note.to_string();
+    if crate::structure::exaggerated(st) {
+        note.push_str(" Çizimde ince katmanlar görünsün diye kalınlaştırılmıştır.");
+    }
+    gfx::fill_rect(ui.pm, x, y, inner, 1.5 * s, 0x3a4a70, 0.9);
+    y += 12.0 * s;
+    for line in ui.fonts.wrap(&note, 18.0 * s, inner, false) {
+        if y + 23.0 * s > bottom {
+            break;
+        }
+        ui.text(&line, x, y, 18.0, DIM, Align::Left, false);
+        y += 23.0 * s;
     }
 }
 

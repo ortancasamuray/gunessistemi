@@ -15,6 +15,7 @@ use tiny_skia::{BlendMode, GradientStop, Paint, PathBuilder, Pixmap, Point, Radi
 
 use crate::astro::eq_to_ecl;
 use crate::bodies::{Kind, Look, BODIES, SUN};
+use crate::structure::Style;
 use crate::galaxy;
 use crate::gfx::{self, Align, Fonts};
 use crate::math::{smoothstep, v3, V3};
@@ -399,6 +400,10 @@ pub struct Options {
     pub cam_dist: f64,
     /// Sarmal görünüm açıksa Güneş'in galaksideki hareketi
     pub helix: Option<Helix>,
+    /// İç yapısı (kesik dilimle) gösterilen cisim
+    pub cutaway: Option<usize>,
+    /// Canlı dokular için geçen süre (saniye)
+    pub anim: f64,
 }
 
 /// Sarmal görünüm ayarları.
@@ -521,6 +526,11 @@ impl Renderer {
             }
             draw_sphere(pm, view, scene, o, assets, opt);
             o.solid = true;
+        }
+        if let Some(ci) = opt.cutaway {
+            if let Some(o) = order.iter().find(|o| o.i == ci && o.solid) {
+                draw_cutaway_labels(pm, fonts, scene, view, opt, o);
+            }
         }
         // Galaksi ölçeğinde Güneş'in yeri halkayla belirtilir
         if opt.cam_dist > 1_500.0 * LY {
@@ -900,6 +910,301 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// Kesik görünümün dünya eksenleri: `a` kutup (kameranın bulunduğu yarıya
+/// doğru), `b` kameraya doğru yatay yön, `c = a × b`. Kesilen bölge
+/// `p·a > 0` ve `b` çevresinde ±45° dilimdir.
+struct Cut;
+
+type CutAxes = (V3, V3, V3);
+
+impl Cut {
+    fn axes(scene: &Scene, view: &View, i: usize) -> CutAxes {
+        let st = &scene.bodies[i];
+        let v = (view.eye - st.pos).norm();
+        let pole = st.frame.z;
+        let a = if pole.dot(v) >= 0.0 { pole } else { -pole };
+        let b = v - a * a.dot(v);
+        let b = if b.len() < 1e-6 { st.frame.x } else { b.norm() };
+        (a, b, a.cross(b))
+    }
+
+    #[allow(clippy::new_ret_no_self)]
+    fn new(scene: &Scene, view: &View, i: usize) -> Option<(CutAxes, Vec<f64>, Vec<[f32; 3]>, Vec<Style>)> {
+        let Obj::Body(b) = objects::obj(i) else { return None };
+        let s = crate::structure::of(b)?;
+        let styles = s.layers.iter().map(|l| crate::structure::style(BODIES[b].name, l.name)).collect();
+        let cols = s
+            .layers
+            .iter()
+            .map(|l| {
+                let c = texture::rgb(l.color);
+                [c[0] as f32, c[1] as f32, c[2] as f32]
+            })
+            .collect();
+        Some((Cut::axes(scene, view, i), crate::structure::shown_radii(s), cols, styles))
+    }
+}
+
+/// Kesik görünüm, kamera eksenlerinde.
+struct CutCam {
+    a: [f64; 3],
+    n1: [f64; 3],
+    n2: [f64; 3],
+    radii: Vec<f64>,
+    cols: Vec<[f32; 3]>,
+    styles: Vec<Style>,
+    /// Cismin kendi eksenleri (kamera ekseninde): doku cisimle birlikte döner
+    frame: [[f64; 3]; 3],
+    t: f64,
+}
+
+impl CutCam {
+    /// Küreye `p` noktasında giren ışın kesilen dilimin içindeyse `Some`:
+    /// dilimin bir yüzüne çarparsa katman rengi ve uzaklığı, dilimden çıkıp
+    /// kürenin arkasından geçerse `None` (arka plan görünür).
+    #[allow(clippy::too_many_arguments)]
+    fn hit(&self, p: [f64; 3], d: [f64; 3], c: [f64; 3], a: f64, bb: f64, disc: f64, r: f64, fp: f64) -> Option<Option<([f32; 3], f64)>> {
+        let planes = [self.a, self.n1, self.n2];
+        if planes.iter().any(|n| dot3(p, *n) <= 0.0) {
+            return None;
+        }
+        // Dilimden çıkış: ışının yarı uzaydan ayrıldığı ilk düzlem
+        let (mut te, mut face) = (f64::INFINITY, 0);
+        for (k, n) in planes.iter().enumerate() {
+            let dn = dot3(d, *n);
+            if dn < 0.0 {
+                let tn = dot3(c, *n) / dn;
+                if tn < te {
+                    te = tn;
+                    face = k;
+                }
+            }
+        }
+        let t1 = (bb + disc.sqrt()) / a;
+        if te >= t1 {
+            return Some(None);
+        }
+        let q = [d[0] * te - c[0], d[1] * te - c[1], d[2] * te - c[2]];
+        let rf = dot3(q, q).sqrt() / r;
+        let k = self.radii.iter().position(|&x| rf <= x).unwrap_or(self.radii.len() - 1);
+        let inner = if k == 0 { 0.0 } else { self.radii[k - 1] };
+        let frac = ((rf - inner) / (self.radii[k] - inner).max(1e-9)).clamp(0.0, 1.0) as f32;
+        let px = fp * (te / (bb / a).max(1e-300)).max(0.2);
+        // Cisme bağlı yerel konum (birim küre içinde)
+        let f = &self.frame;
+        let lp = v3(dot3(q, f[0]) / r, dot3(q, f[1]) / r, dot3(q, f[2]) / r);
+        let next = self.cols.get(k + 1).copied().unwrap_or(self.cols[k]);
+        let (col, glow) = layer_color(self.styles[k], self.cols[k], next, lp, rf, frac as f64, self.t);
+        // Yüz aydınlatması (düzlemlere göre) ve dilimin iç köşelerinde gölge
+        let mut light = [1.0f32, 0.9, 0.8][face];
+        let planes = [self.a, self.n1, self.n2];
+        let mut corner = f64::INFINITY;
+        for (j, n) in planes.iter().enumerate() {
+            if j != face {
+                corner = corner.min(dot3(q, *n).abs() / dot3(*n, *n).sqrt() / r);
+            }
+        }
+        light *= 0.72 + 0.28 * smoothstep(0.0, 0.12, corner) as f32;
+        let light = light + (1.0 - light) * glow;
+        // Katman sınırları: ince, yumuşak koyu çizgi
+        let edge = |x: f64| ((rf - x).abs() * r / px).min(1.6) as f32 / 1.6;
+        let mut line = 1.0f32;
+        if k > 0 {
+            line = line.min(0.6 + 0.4 * edge(inner));
+        }
+        if k + 1 < self.radii.len() {
+            line = line.min(0.6 + 0.4 * edge(self.radii[k]));
+        }
+        let shade = light * line;
+        Some(Some(([(col[0] * shade).min(255.0), (col[1] * shade).min(255.0), (col[2] * shade).min(255.0)], te)))
+    }
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+fn mul3(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+/// Kesik yüzde bir katmanın canlı rengi: `p` cisme bağlı konum (|p| = rf),
+/// `frac` katman içinde içten dışa 0–1, `t` saniye. Dönüş: (renk, ışıma
+/// 0–1: kendi ışığıyla parlayan sıcak katmanlarda yüz gölgesi azalır).
+///
+/// Akışlar gürültü uzayını zamanla kaydırarak yapılır: `dir·A + X·(rf·B −
+/// t·S)` biçimindeki örnekleme, desenlerin zamanla dışa doğru yükselmesini
+/// sağlar (taşınım, manto akımları).
+fn layer_color(style: Style, base: [f32; 3], outer: [f32; 3], p: V3, rf: f64, frac: f64, t: f64) -> ([f32; 3], f32) {
+    use crate::noise::{fbm, ridged, value};
+    let dir = if rf > 1e-6 { p * (1.0 / rf) } else { v3(0.0, 0.0, 1.0) };
+    let rise = |ang: f64, rad: f64, speed: f64, oct: u32, seed: u32| fbm(dir * ang + v3(rf * rad - t * speed, 0.0, 0.0), oct, seed) as f32;
+    let swirl = |freq: f64, speed: f64, seed: u32| {
+        let w = fbm(p * (freq * 0.6) + v3(0.0, t * speed, 0.0), 2, seed);
+        fbm(p * freq + v3(w * 2.5, -w * 1.8, t * speed * 0.7), 4, seed + 7) as f32
+    };
+    let white = [255.0f32, 250.0, 235.0];
+    let hot = [255.0f32, 214.0, 120.0];
+    match style {
+        Style::SunCore => {
+            let n = swirl(6.0, 0.25, 11);
+            let c = mix3(base, white, (0.55 * (1.0 - frac) as f32 + 0.25 * n).min(1.0));
+            (mul3(c, 1.05 + 0.25 * n), 1.0)
+        }
+        Style::Radiative => {
+            // İçe doğru ısınan, ince ışınsal parıltılı katman
+            let streak = fbm(dir * 26.0 + v3(rf * 1.5 - t * 0.05, 0.0, 0.0), 2, 21) as f32;
+            let n = fbm(p * 7.0 + v3(0.0, 0.0, t * 0.08), 3, 23) as f32;
+            let c = mix3(base, hot, (0.45 * (1.0 - frac) as f32).min(1.0));
+            (mul3(c, 0.9 + 0.18 * n + 0.14 * streak), 0.95)
+        }
+        Style::Convective => {
+            // Kaynayan hücreler: sıcak gaz parlak sütunlar hâlinde dışa yükselir,
+            // soğuyan gaz hücre kenarlarında (biraz koyu) çöker
+            let warp = fbm(p * 3.0 + v3(0.0, t * 0.05, 0.0), 2, 33);
+            let n = fbm(dir * 7.0 + v3(rf * 6.0 - t * 0.3 + warp * 1.2, warp * 0.8, 0.0), 3, 31) as f32;
+            let hotness = smoothstep(0.3, 0.75, n as f64) as f32;
+            let c = mix3(mul3(mix3(base, [200.0, 70.0, 20.0], 0.3), 0.9), mix3(base, hot, 0.6), hotness);
+            (mul3(c, 0.95 + 0.15 * (1.0 - frac as f32)), 0.95)
+        }
+        Style::Photosphere => {
+            let g = 1.0 - (fbm(dir * 60.0 + v3(t * 0.4, 0.0, 0.0), 2, 41) as f32 * 2.0 - 1.0).abs();
+            (mul3(mix3(base, white, 0.25), 0.85 + 0.3 * g), 0.9)
+        }
+        Style::SolidCore => {
+            let crystal = value(p * 40.0, 51) as f32;
+            let n = fbm(p * 9.0 + v3(0.0, 0.0, t * 0.03), 3, 53) as f32;
+            let c = mix3(base, white, 0.35 + 0.3 * (1.0 - frac as f32));
+            (mul3(c, 0.92 + 0.12 * crystal + 0.12 * n), 1.0)
+        }
+        Style::LiquidMetal => {
+            // Dönen sıvı demir: girdaplı, parlak akıntı çizgileri
+            let n = swirl(5.0, 0.18, 61);
+            let flow = ridged(p * 4.0 + v3(t * 0.12, n as f64 * 1.5, 0.0), 2, 63) as f32;
+            let c = mix3(mul3(base, 0.72), mix3(base, hot, 0.7), (0.55 * n + 0.6 * flow * flow).min(1.0));
+            (mul3(c, 1.0 + 0.15 * (1.0 - frac as f32)), 0.85)
+        }
+        Style::Magma => {
+            let n = swirl(7.0, 0.1, 71);
+            let crust = smoothstep(0.55, 0.7, fbm(p * 14.0 + v3(t * 0.04, 0.0, 0.0), 3, 73)) as f32;
+            let c = mix3(mix3(base, hot, 0.45 * n), mul3(base, 0.45), crust * 0.7);
+            (c, 0.7)
+        }
+        Style::Mantle => {
+            // Manto akımları: yavaşça yükselen sıcak sütunlar, araları daha soğuk
+            let plume = rise(6.0, 3.5, 0.06, 4, 81);
+            let up = smoothstep(0.52, 0.72, plume as f64) as f32;
+            let grain = fbm(p * 30.0, 2, 83) as f32;
+            let deep = (1.0 - frac as f32) * 0.25;
+            let c = mix3(mul3(base, 0.78 + 0.2 * grain), mix3(base, hot, 0.4), (up * 0.6 + deep).min(1.0));
+            (c, 0.35 + 0.3 * up)
+        }
+        Style::Crust => {
+            let n = fbm(p * 55.0, 3, 91) as f32;
+            let layers = (rf * 260.0 + fbm(p * 8.0, 2, 93) * 3.0).sin() as f32 * 0.5 + 0.5;
+            (mul3(base, 0.68 + 0.38 * n + 0.08 * layers), 0.0)
+        }
+        Style::RockCore => {
+            let n = fbm(p * 16.0, 4, 101) as f32;
+            let c = mix3(base, hot, 0.35 * (1.0 - frac as f32));
+            (mul3(c, 0.78 + 0.35 * n), 0.55)
+        }
+        Style::Fuzzy => {
+            // Seyreltik çekirdek: kayaç–buz parçacıkları dıştaki hidrojene karışır
+            let n = swirl(6.0, 0.05, 111);
+            let blend = smoothstep(0.25, 1.0, frac + (n as f64 - 0.5) * 0.5) as f32;
+            let c = mix3(mix3(base, hot, 0.25 * (1.0 - frac as f32)), outer, blend * 0.8);
+            (mul3(c, 0.85 + 0.3 * n), 0.5)
+        }
+        Style::MetallicH => {
+            // Elektrik ileten sıvı: koyu metalik zeminde yavaşça dönen, mavi
+            // ışıltılı akıntılar (manyetik alanı üreten dinamo)
+            let n = swirl(3.5, 0.1, 121);
+            let flow = fbm(p * 4.5 + v3(n as f64 * 2.2, t * 0.12, -n as f64 * 1.4), 3, 123) as f32;
+            let glow = smoothstep(0.5, 0.8, flow as f64) as f32;
+            let c = mix3(mul3(base, 0.62 + 0.3 * n), [150.0, 190.0, 255.0], glow * 0.55);
+            (mul3(c, 1.0 + 0.1 * (1.0 - frac as f32)), 0.35 + 0.35 * glow)
+        }
+        Style::Gas => {
+            let n = swirl(3.5, 0.06, 131);
+            let bands = ((p.z * 9.0 + n as f64 * 2.0).sin() * 0.5 + 0.5) as f32;
+            (mul3(base, 0.8 + 0.15 * n + 0.12 * bands), 0.15)
+        }
+        Style::Clouds => {
+            let n = fbm(v3(p.x * 3.0 + t * 0.08, p.y * 3.0, p.z * 22.0), 4, 141) as f32;
+            let bands = ((p.z * 26.0 + n as f64 * 3.0).sin() * 0.5 + 0.5) as f32;
+            (mul3(base, 0.78 + 0.2 * bands + 0.1 * n), 0.0)
+        }
+        Style::IceFluid => {
+            let n = swirl(4.5, 0.08, 151);
+            let streak = ridged(p * 6.0 + v3(t * 0.06, 0.0, n as f64), 2, 153) as f32;
+            let c = mix3(mul3(base, 0.75 + 0.3 * n), [200.0, 245.0, 255.0], streak * streak * 0.35);
+            (c, 0.25)
+        }
+        Style::Ice => {
+            let crack = ridged(p * 12.0, 3, 161) as f32;
+            let n = fbm(p * 30.0, 2, 163) as f32;
+            (mul3(mix3(base, [150.0, 175.0, 210.0], smoothstep(0.8, 0.95, crack as f64) as f32 * 0.5), 0.85 + 0.2 * n), 0.0)
+        }
+        Style::Ocean => {
+            let n = swirl(8.0, 0.1, 171);
+            (mul3(base, 0.75 + 0.4 * n), 0.2)
+        }
+    }
+}
+
+/// İç yapı katmanlarının adları: kesik dilimin bir duvarından sola çekilen
+/// çizgilerle.
+fn draw_cutaway_labels(pm: &mut Pixmap, fonts: &mut Fonts, scene: &Scene, view: &View, opt: &Options, o: &OnScreen) {
+    let Obj::Body(body) = objects::obj(o.i) else { return };
+    let Some(s) = crate::structure::of(body) else { return };
+    let radii = crate::structure::shown_radii(s);
+    let st = &scene.bodies[o.i];
+    let (a, b, c) = Cut::axes(scene, view, o.i);
+    let (e1, e2) = ((b - c) * std::f64::consts::FRAC_1_SQRT_2, (b + c) * std::f64::consts::FRAC_1_SQRT_2);
+    let elev = 0.6f64;
+    let anchor = |e: V3, m: f64| st.pos + (e * elev.cos() + a * elev.sin()) * (m * st.radius);
+    // Ekranda daha solda kalan duvar
+    let left_x = |e: V3| view.project(anchor(e, 0.9)).map_or(f64::INFINITY, |p| p.0);
+    let e = if left_x(e1) <= left_x(e2) { e1 } else { e2 };
+    let ui = opt.ui;
+    let px = 19.0 * ui;
+    let mut items: Vec<(f32, f32, usize)> = Vec::new();
+    for k in 0..radii.len() {
+        let inner = if k == 0 { 0.0 } else { radii[k - 1] };
+        let m = if k == 0 { radii[0] * 0.45 } else { (inner + radii[k]) * 0.5 };
+        if let Some((x, y, _)) = view.project(anchor(e, m)) {
+            items.push((x as f32, y as f32, k));
+        }
+    }
+    if items.is_empty() {
+        return;
+    }
+    let right = (o.x - o.r * 1.04) as f32 - 26.0 * ui;
+    let widest = s.layers.iter().map(|l| fonts.measure(l.name, px, true)).fold(0.0f32, f32::max);
+    let right = right.max(opt.label_left + widest + 10.0 * ui);
+    // Yazılar dikeyde çakışmasın: içten dışa sırayla, en az 34 piksel aralık
+    let gap = 34.0 * ui;
+    let mut ys: Vec<f32> = items.iter().map(|it| it.1).collect();
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&p, &q| ys[p].total_cmp(&ys[q]));
+    for w in 1..order.len() {
+        let (prev, cur) = (order[w - 1], order[w]);
+        if ys[cur] < ys[prev] + gap {
+            ys[cur] = ys[prev] + gap;
+        }
+    }
+    for (n, &(x, y, k)) in items.iter().enumerate() {
+        let ty = ys[n];
+        let col = s.layers[k].color;
+        gfx::stroke_polyline(pm, &[vec![(right + 8.0 * ui, ty), (right + 22.0 * ui, ty), (x, y)]], 0xffffff, 0.85, (1.6 * ui).max(1.0));
+        gfx::fill_circle(pm, x, y, 4.5 * ui, 0xffffff, 0.95);
+        gfx::fill_circle(pm, x, y, 2.8 * ui, col, 1.0);
+        let tw = fonts.measure(s.layers[k].name, px, true);
+        fonts.draw_shadow(pm, s.layers[k].name, right - tw, ty - px * 0.62, px, 0xffffff, 0.97, Align::Left, true);
+    }
+}
+
 fn draw_sphere(pm: &mut Pixmap, view: &View, scene: &Scene, o: &OnScreen, assets: &Assets, opt: &Options) {
     let i = o.i;
     let ap = objects::appear(i);
@@ -966,6 +1271,21 @@ fn draw_sphere(pm: &mut Pixmap, view: &View, scene: &Scene, o: &OnScreen, assets
     let nr = fz; // halka düzleminin normali: Satürn'ün kutbu
     let l_nr = dot3(l, nr);
 
+    // İç yapı: kameraya bakan sekizde bir dilim kesilir, katmanlar görünür
+    let cut = (opt.cutaway == Some(i)).then(|| Cut::new(scene, view, i)).flatten().map(|(axes, radii, cols, styles)| {
+        let (ca, cb, cc) = (basis(axes.0), basis(axes.1), basis(axes.2));
+        CutCam {
+            a: ca,
+            n1: [cb[0] + cc[0], cb[1] + cc[1], cb[2] + cc[2]],
+            n2: [cb[0] - cc[0], cb[1] - cc[1], cb[2] - cc[2]],
+            radii,
+            cols,
+            styles,
+            frame: [fx, fy, fz],
+            t: opt.anim,
+        }
+    });
+
     let row_bytes = w * 4;
     let data = pm.data_mut();
     // Kaba kip: hareket sırasında 2 × 2 blokta bir örnek
@@ -995,65 +1315,70 @@ fn draw_sphere(pm: &mut Pixmap, view: &View, scene: &Scene, o: &OnScreen, assets
                 let disc = (a * (r2 - h2)).max(0.0);
                 let t = (bb - disc.sqrt()) / a;
                 let p = [sx * t - c[0], sy * t - c[1], t - c[2]];
-                let inv = 1.0 / dot3(p, p).sqrt().max(1e-300);
-                let n = [p[0] * inv, p[1] * inv, p[2] * inv];
-                let lx = dot3(n, fx);
-                let ly = dot3(n, fy);
-                let lz = dot3(n, fz);
-                let lon = fast_atan2(ly, lx);
-                let lat = fast_atan2(lz, (lx * lx + ly * ly).sqrt());
-                let u = (lon / std::f64::consts::TAU + 0.5) as f32;
-                let v = (0.5 - lat / std::f64::consts::PI) as f32;
-                let mut col = match tex {
-                    Some(t) => t.sample(u, v),
-                    None => flat,
-                };
-                if let Some(sc) = star_rgb {
-                    // Başka yıldız: Güneş dokusunun desenini yıldızın rengine boya
-                    let lum = ((col[0] + col[1] + col[2]) / 600.0).min(1.3);
-                    col = [sc[0] * lum, sc[1] * lum, sc[2] * lum];
-                } else if tinted {
-                    col = [(col[0] * tint[0]).min(255.0), (col[1] * tint[1]).min(255.0), (col[2] * tint[2]).min(255.0)];
-                }
-                if let Some(cl) = clouds {
-                    let ca = cl.sample(u + drift, v)[0] / 255.0 * 0.92;
-                    col = [col[0] + (250.0 - col[0]) * ca, col[1] + (252.0 - col[1]) * ca, col[2] + (255.0 - col[2]) * ca];
-                }
-                let mu = (-(n[0] * sx + n[1] * sy + n[2]) / a.sqrt()).clamp(0.0, 1.0) as f32;
-                if is_sun {
-                    let limb = 0.45 + 0.55 * mu.sqrt();
-                    col = [(col[0] * limb * 1.08).min(255.0), (col[1] * limb * 1.05).min(255.0), (col[2] * limb).min(255.0)];
+                let wedge = cut.as_ref().and_then(|cu| cu.hit(p, [sx, sy, 1.0], c, a, bb, disc, r, fp));
+                if let Some(hit) = wedge {
+                    sphere = hit;
                 } else {
-                    let lam = dot3(n, l);
-                    let mut diffuse = if gas { ((lam + 0.06) / 1.06).clamp(0.0, 1.0) } else { lam.max(0.0) } as f32;
-                    if gas {
-                        diffuse *= 0.72 + 0.28 * mu;
+                    let inv = 1.0 / dot3(p, p).sqrt().max(1e-300);
+                    let n = [p[0] * inv, p[1] * inv, p[2] * inv];
+                    let lx = dot3(n, fx);
+                    let ly = dot3(n, fy);
+                    let lz = dot3(n, fz);
+                    let lon = fast_atan2(ly, lx);
+                    let lat = fast_atan2(lz, (lx * lx + ly * ly).sqrt());
+                    let u = (lon / std::f64::consts::TAU + 0.5) as f32;
+                    let v = (0.5 - lat / std::f64::consts::PI) as f32;
+                    let mut col = match tex {
+                        Some(t) => t.sample(u, v),
+                        None => flat,
+                    };
+                    if let Some(sc) = star_rgb {
+                        // Başka yıldız: Güneş dokusunun desenini yıldızın rengine boya
+                        let lum = ((col[0] + col[1] + col[2]) / 600.0).min(1.3);
+                        col = [sc[0] * lum, sc[1] * lum, sc[2] * lum];
+                    } else if tinted {
+                        col = [(col[0] * tint[0]).min(255.0), (col[1] * tint[1]).min(255.0), (col[2] * tint[2]).min(255.0)];
                     }
-                    // Halkanın gezegene düşen gölgesi
-                    if rings && l_nr.abs() > 1e-6 {
-                        let s = -dot3(n, nr) * r / l_nr;
-                        if s > 0.0 {
-                            let q = [n[0] * r + l[0] * s, n[1] * r + l[1] * s, n[2] * r + l[2] * s];
-                            let rr = (dot3(q, q).sqrt() / r) as f32;
-                            if (RING_IN..RING_OUT).contains(&rr) {
-                                let k = ((rr - RING_IN) / (RING_OUT - RING_IN) * ring.alpha.len() as f32) as usize;
-                                diffuse *= 1.0 - 0.85 * ring.alpha[k.min(ring.alpha.len() - 1)];
+                    if let Some(cl) = clouds {
+                        let ca = cl.sample(u + drift, v)[0] / 255.0 * 0.92;
+                        col = [col[0] + (250.0 - col[0]) * ca, col[1] + (252.0 - col[1]) * ca, col[2] + (255.0 - col[2]) * ca];
+                    }
+                    let mu = (-(n[0] * sx + n[1] * sy + n[2]) / a.sqrt()).clamp(0.0, 1.0) as f32;
+                    if is_sun {
+                        let limb = 0.45 + 0.55 * mu.sqrt();
+                        col = [(col[0] * limb * 1.08).min(255.0), (col[1] * limb * 1.05).min(255.0), (col[2] * limb).min(255.0)];
+                    } else {
+                        let lam = dot3(n, l);
+                        let mut diffuse = if gas { ((lam + 0.06) / 1.06).clamp(0.0, 1.0) } else { lam.max(0.0) } as f32;
+                        if gas {
+                            diffuse *= 0.72 + 0.28 * mu;
+                        }
+                        // Halkanın gezegene düşen gölgesi
+                        if rings && l_nr.abs() > 1e-6 {
+                            let s = -dot3(n, nr) * r / l_nr;
+                            if s > 0.0 {
+                                let q = [n[0] * r + l[0] * s, n[1] * r + l[1] * s, n[2] * r + l[2] * s];
+                                let rr = (dot3(q, q).sqrt() / r) as f32;
+                                if (RING_IN..RING_OUT).contains(&rr) {
+                                    let k = ((rr - RING_IN) / (RING_OUT - RING_IN) * ring.alpha.len() as f32) as usize;
+                                    diffuse *= 1.0 - 0.85 * ring.alpha[k.min(ring.alpha.len() - 1)];
+                                }
                             }
                         }
+                        let light = 0.03 + 0.97 * diffuse;
+                        col = [col[0] * light, col[1] * light, col[2] * light];
+                        if let Some((ac, k)) = atmo {
+                            let rim = (1.0 - mu).powi(3) * k;
+                            let lit = ((lam * 1.6 + 0.35) as f32).clamp(0.0, 1.0);
+                            col = [
+                                (col[0] + ac[0] * rim * lit).min(255.0),
+                                (col[1] + ac[1] * rim * lit).min(255.0),
+                                (col[2] + ac[2] * rim * lit).min(255.0),
+                            ];
+                        }
                     }
-                    let light = 0.03 + 0.97 * diffuse;
-                    col = [col[0] * light, col[1] * light, col[2] * light];
-                    if let Some((ac, k)) = atmo {
-                        let rim = (1.0 - mu).powi(3) * k;
-                        let lit = ((lam * 1.6 + 0.35) as f32).clamp(0.0, 1.0);
-                        col = [
-                            (col[0] + ac[0] * rim * lit).min(255.0),
-                            (col[1] + ac[1] * rim * lit).min(255.0),
-                            (col[2] + ac[2] * rim * lit).min(255.0),
-                        ];
-                    }
+                    sphere = Some((col, t));
                 }
-                sphere = Some((col, t));
             }
 
             // Satürn halkası

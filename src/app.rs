@@ -79,6 +79,8 @@ pub struct Sim {
     pub show_orbits: bool,
     /// Sarmal görünüm: Güneş'in galaksideki hareketiyle gezegenlerin izleri
     pub helix: bool,
+    /// Seçili cismin iç yapısı (kesik görünüm ve katman açıklamaları)
+    pub structure: bool,
     pub show_labels: bool,
     pub quit: bool,
     pub scene: Scene,
@@ -121,6 +123,7 @@ impl Sim {
             fly: None,
             show_orbits: true,
             helix: false,
+            structure: false,
             show_labels: true,
             quit: false,
             scene,
@@ -160,6 +163,7 @@ impl Sim {
             || self.spin.0.abs() + self.spin.1.abs() > 1e-4
             || !self.touches.is_empty()
             || (self.playing && self.speed != REALTIME)
+            || self.cutaway().is_some()
     }
 
     fn extent(&self, blend: f64) -> f64 {
@@ -408,8 +412,50 @@ impl Sim {
         self.dirty = true;
     }
 
+    /// İç yapısı gösterilecek cisim: iç yapı açık ve seçili cismin katman
+    /// bilgisi varsa.
+    pub fn cutaway(&self) -> Option<usize> {
+        let i = self.selected?;
+        match objects::obj(i) {
+            Obj::Body(b) if self.structure && crate::structure::of(b).is_some() => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Kesik görünüm için yaklaş: cisim ekranın yaklaşık üçte birini kaplasın,
+    /// biraz yukarıdan bakılsın (kesik dilimin tabanı görünsün).
+    fn structure_view(&mut self, i: usize) {
+        let d = self.radius_of(i) * 4.2;
+        self.fly_to(i, Some(d));
+        // Cismin ekvatorundan ~28° yukarıdan bakılsın: eğik eksenli cisimlerde
+        // (Dünya, Uranüs) de dilimin tabanı görünür. Aydınlık yüze yakın yön yeğlenir.
+        let pole = self.scene.bodies[i].frame.z;
+        let base_yaw = self.fly.as_ref().and_then(|f| f.to_angles).map_or(self.cam.yaw, |a| a.0);
+        let want = 0.47f64.sin();
+        let mut best = (f64::INFINITY, base_yaw, 0.42);
+        for ys in -36..=36 {
+            let yaw = base_yaw + ys as f64 * std::f64::consts::PI / 36.0;
+            for ps in -26..=26 {
+                let pitch = ps as f64 * 0.05;
+                let (sp, cp) = pitch.sin_cos();
+                let dir = v3(cp * yaw.cos(), cp * yaw.sin(), sp);
+                let cost = (dir.dot(pole).abs() - want).abs() * 4.0 + (ys as f64 / 36.0).abs() + pitch.abs() * 0.2;
+                if cost < best.0 {
+                    best = (cost, yaw, pitch);
+                }
+            }
+        }
+        if let Some(f) = &mut self.fly {
+            f.to_angles = Some((best.1, best.2));
+        }
+    }
+
     pub fn select(&mut self, i: usize) {
         self.selected = Some(i);
+        if self.cutaway() == Some(i) {
+            self.structure_view(i);
+            return;
+        }
         self.fly_to(i, None);
     }
 
@@ -489,7 +535,16 @@ impl Sim {
                 }
             }
             Action::Scope(_) => self.select(objects::galaxy()),
-            Action::CloseInfo => self.selected = None,
+            Action::CloseInfo => {
+                self.selected = None;
+                self.structure = false;
+            }
+            Action::Structure => {
+                self.structure = !self.structure;
+                if let Some(i) = self.cutaway() {
+                    self.structure_view(i);
+                }
+            }
             Action::ZoomIn => self.zoom(1.0 / 1.6),
             Action::ZoomOut => self.zoom(1.6),
             Action::Exit => self.quit = true,

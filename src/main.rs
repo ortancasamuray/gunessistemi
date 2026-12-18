@@ -24,6 +24,7 @@ mod objects;
 mod render;
 mod scene;
 mod stars;
+mod structure;
 mod texture;
 mod ui;
 
@@ -91,6 +92,8 @@ fn draw_frame(pm: &mut Pixmap, fonts: &mut Fonts, renderer: &mut Renderer, asset
         coarse: sim.coarse,
         cam_dist: sim.cam.dist,
         helix: sim.helix_opt(),
+        cutaway: sim.cutaway(),
+        anim: sim.started.elapsed().as_secs_f64(),
         label_left: ui::LEFT_W * sim.ui as f32,
         label_right: if sim.selected.is_some() {
             pm.width() as f32 - (ui::CARD_W + 2.0 * ui::CARD_MARGIN) * sim.ui as f32
@@ -186,6 +189,7 @@ impl App {
                 "a" | "A" => return s.act(Action::Labels),
                 "g" | "G" => return s.act(Action::Scale),
                 "s" | "S" => return s.act(Action::Helix),
+                "i" | "I" | "ı" | "İ" => return s.act(Action::Structure),
                 "ş" | "Ş" | "h" | "H" => return s.act(Action::Now),
                 "+" => return s.act(Action::ZoomIn),
                 "-" => return s.act(Action::ZoomOut),
@@ -483,6 +487,20 @@ fn preview(dir: &str) -> Result<(), String> {
     sim.act(Action::Scale);
     settle(&mut sim, 3.0);
     save(&mut sim, "23-sarmal-gercek-olcek")?;
+    // İç yapı
+    sim.act(Action::Helix);
+    sim.act(Action::Scale);
+    sim.playing = false;
+    settle(&mut sim, 3.0);
+    for (b, name) in [(bodies::EARTH, "24-ic-yapi-dunya"), (bodies::SUN, "25-ic-yapi-gunes"), (5, "26-ic-yapi-jupiter"), (7, "27-ic-yapi-uranus"), (bodies::MOON, "28-ic-yapi-ay")] {
+        sim.select(b);
+        if !sim.structure {
+            sim.act(Action::Structure);
+        }
+        settle(&mut sim, 3.0);
+        save(&mut sim, name)?;
+    }
+    sim.act(Action::CloseInfo);
     Ok(())
 }
 
