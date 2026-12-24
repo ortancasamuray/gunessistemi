@@ -30,7 +30,7 @@ panic = "abort"
 opt-level = 2
 
 [package.metadata.deb]
-revision = "7"
+revision = "8"
 maintainer = "Bacak Desktop Project <bilgi@anadolupanteri.org.tr>"
 copyright  = "2026, Bacak Desktop Project"
 section    = "education"
