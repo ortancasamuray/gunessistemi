@@ -17,6 +17,7 @@ mod astro;
 mod bodies;
 mod galaxy;
 mod gfx;
+mod hakkinda;
 mod math;
 mod nasa;
 mod noise;
@@ -203,7 +204,9 @@ impl App {
                 NamedKey::ArrowRight => return s.act(Action::Faster),
                 NamedKey::Home => return s.act(Action::Overview),
                 NamedKey::Escape => {
-                    if s.selected.is_some() {
+                    if s.about {
+                        s.act(Action::About);
+                    } else if s.selected.is_some() {
                         s.act(Action::CloseInfo);
                     } else {
                         el.exit();
@@ -396,6 +399,9 @@ fn preview(dir: &str) -> Result<(), String> {
     sim.started -= Duration::from_secs(60);
     settle(&mut sim, 0.1);
     save(&mut sim, "01-genel")?;
+    sim.act(Action::About);
+    save(&mut sim, "00-hakkinda")?;
+    sim.act(Action::About);
     sim.select(bodies::EARTH);
     settle(&mut sim, 2.0);
     save(&mut sim, "02-dunya")?;

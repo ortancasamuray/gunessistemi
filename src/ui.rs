@@ -38,6 +38,8 @@ pub enum Action {
     ZoomOut,
     /// Ölçek düğmeleri: 0 Güneş Sistemi, 1 yakın yıldızlar, 2 Samanyolu
     Scope(u8),
+    /// Hakkında kartını aç/kapat
+    About,
     Exit,
 }
 
@@ -263,6 +265,9 @@ pub fn draw(pm: &mut Pixmap, fonts: &mut Fonts, sim: &Sim, loading: Option<(usiz
         ui.text(label, zx + 50.0 * s, ly + (56.0 * s - 21.0 * s) / 2.0, 21.0, TEXT, Align::Left, true);
         ly += 64.0 * s;
     }
+    ly += 14.0 * s;
+    ui.button(zx, ly, lw, 56.0 * s, Action::About, false);
+    ui.text("Hakkında", zx + lw / 2.0, ly + (56.0 * s - 21.0 * s) / 2.0, 21.0, TEXT, Align::Center, true);
 
     // ------------------------------------------------------------ başlık ve ipucu
     let title = ["Güneş Sistemi", "Yakın Yıldızlar", "Samanyolu"][scope];
@@ -307,6 +312,12 @@ pub fn draw(pm: &mut Pixmap, fonts: &mut Fonts, sim: &Sim, loading: Option<(usiz
     // ------------------------------------------------------------ bilgi kartı
     if let Some(i) = sim.selected {
         info_card(&mut ui, sim, i, w, by);
+    }
+    if sim.about {
+        // Kart açıkken yalnız "Kapat" çalışır.
+        let (x, y, bw, bh) = crate::hakkinda::ciz(ui.pm, ui.fonts, s);
+        let button = |x: f32, y: f32, w: f32, h: f32, panel| Button { x: x as f64, y: y as f64, w: w as f64, h: h as f64, action: Action::About, panel };
+        ui.buttons = vec![button(0.0, 0.0, w, h, true), button(x, y, bw, bh, false)];
     }
     ui.buttons
 }

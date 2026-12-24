@@ -83,6 +83,8 @@ pub struct Sim {
     pub structure: bool,
     pub show_labels: bool,
     pub quit: bool,
+    /// Hakkında kartı açık
+    pub about: bool,
     pub scene: Scene,
     /// Son karede ekranda görünen cisimler (seçme için)
     pub on_screen: Vec<OnScreen>,
@@ -126,6 +128,7 @@ impl Sim {
             structure: false,
             show_labels: true,
             quit: false,
+            about: false,
             scene,
             on_screen: Vec::new(),
             buttons: Vec::new(),
@@ -481,6 +484,10 @@ impl Sim {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        // Hakkında kartı açıkken arkadaki düğme ve kısayollar çalışmaz.
+        if self.about && !matches!(a, Action::About | Action::Exit) {
+            return;
+        }
         match a {
             Action::Focus(i) => self.select(i),
             Action::PlayPause => self.playing = !self.playing,
@@ -547,6 +554,7 @@ impl Sim {
             }
             Action::ZoomIn => self.zoom(1.0 / 1.6),
             Action::ZoomOut => self.zoom(1.6),
+            Action::About => self.about = !self.about,
             Action::Exit => self.quit = true,
         }
     }
